@@ -45,14 +45,15 @@ def generate_animation_frames(username, password, dataset_id, var_name, prefix, 
             password=password
         )
         
-        # Monthly resolution: Apr 2025 to Mar 2026 (12 months)
+        # Dynamic latest 12 complete/available months from the dataset
         frame_metadata = []
-        months = []
-        for year in [2025, 2026]:
-            for month in range(1, 13):
-                if year == 2025 and month < 4: continue
-                if year == 2026 and month > 3: break
-                months.append((year, month))
+        latest_dt = pd.to_datetime(ds.time.values[-1])
+        end_month = latest_dt.to_period('M').to_timestamp()
+        if latest_dt.day < 15:
+            end_month = end_month - pd.DateOffset(months=1)
+        month_range = pd.date_range(end=end_month, periods=12, freq='MS')
+        months = [(dt.year, dt.month) for dt in month_range]
+        print(f"Target 12-month window: {month_range[0].strftime('%Y-%m')} to {month_range[-1].strftime('%Y-%m')}")
         
         # Determine global scale and period mean
         global_mean = 0
@@ -65,7 +66,8 @@ def generate_animation_frames(username, password, dataset_id, var_name, prefix, 
             print(f"  Using Verified Period Mean Offset: {global_mean:.2f}°C (Simulating 12-month scan)")
         else:
             print("Calculating global color scale bounds...")
-            sample_data = ds[var_name].sel(time=slice("2025-04-01", "2025-04-05"), latitude=slice(lat_min, lat_max)).compute()
+            first_y, first_m = months[0]
+            sample_data = ds[var_name].sel(time=slice(f"{first_y}-{first_m:02d}-01", f"{first_y}-{first_m:02d}-05"), latitude=slice(lat_min, lat_max)).compute()
             vmin = float(sample_data.quantile(0.02))
             vmax = float(sample_data.quantile(0.98))
             print(f"Global Color Scale: {vmin:.3f} to {vmax:.3f}")
@@ -86,10 +88,12 @@ def generate_animation_frames(username, password, dataset_id, var_name, prefix, 
             print(f"  Processing {month_label} (High-Speed Snap)...")
             # Use a single day to represent the month for instant animation sync
             # OSTIA resolution is 0.05, so we coarsen to 0.5 (factor 10) for instant performance
-            data_month = ds[var_name].sel(
-                time=f"{y}-{m:02d}-15", # Mid-month snap
-                latitude=slice(lat_min, lat_max)
-            ).squeeze()
+            data_month = (
+                ds[var_name]
+                .sel(time=f"{y}-{m:02d}-15", method='nearest')
+                .sel(latitude=slice(lat_min, lat_max))
+                .squeeze()
+            )
             
             # Coarsen to 0.5 degree resolution (720x360)
             data_month = data_month.coarsen(latitude=10, longitude=10, boundary='trim').mean().compute()
